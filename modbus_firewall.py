@@ -1,16 +1,19 @@
+import os
 import socket
 import threading
 
 LISTEN_HOST = '0.0.0.0'
 LISTEN_PORT = 5020
-PLC_HOST = '192.168.220.1'
-PLC_PORT = 502
+# Current PLC IP (see 'ip README.md'). Override per lab session, e.g.
+#   export PLC_HOST=172.16.164.61    (IPv4 of the OpenPLC machine, from ipconfig)
+PLC_HOST = os.environ.get('PLC_HOST', '172.16.164.61')
+PLC_PORT = int(os.environ.get('PLC_PORT', '502'))
 
 # Allow only Read Coils (1), Read Discrete Inputs (2), Read Holding Registers (3), and Read Input Registers (4)
 ALLOWED_FUNCTIONS = {1, 2, 3, 4}
 
 def handle_client(client_sock, addr):
-    print(f"[+] Connection from {addr[0]}:{addr[1]}")
+    print(f"[+] Connection from {addr[0]}:{addr[1]}", flush=True)
     try:
         plc_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         plc_sock.connect((PLC_HOST, PLC_PORT))
@@ -22,7 +25,7 @@ def handle_client(client_sock, addr):
             if len(data) >= 8:
                 func_code = data[7]
                 if func_code not in ALLOWED_FUNCTIONS:
-                    print(f"[BLOCKED] Unauthorized Function Code {func_code} from {addr[0]}")
+                    print(f"[BLOCKED] Unauthorized Function Code {func_code} from {addr[0]}", flush=True)
                     # Return Modbus Exception Code 0x01 (Illegal Function)
                     exception_resp = data[:5] + b'\x03' + data[6:7] + bytes([func_code + 0x80, 0x01])
                     client_sock.sendall(exception_resp)
@@ -39,7 +42,7 @@ def handle_client(client_sock, addr):
 server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 server.bind((LISTEN_HOST, LISTEN_PORT))
 server.listen(5)
-print(f"[*] Modbus Firewall/Proxy listening on {LISTEN_HOST}:{LISTEN_PORT} -> {PLC_HOST}:{PLC_PORT}")
+print(f"[*] Modbus Firewall/Proxy listening on {LISTEN_HOST}:{LISTEN_PORT} -> {PLC_HOST}:{PLC_PORT}", flush=True)
 
 while True:
     conn, addr = server.accept()

@@ -9,7 +9,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 
-cert_dir = Path(__file__).resolve().parent
+cert_dir = Path(__file__).resolve().parent / "certificates"
+cert_dir.mkdir(exist_ok=True)
 now = datetime.now(timezone.utc)
 
 # 1. Create our own local Certificate Authority (CA)

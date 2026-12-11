@@ -1,0 +1,7 @@
+# HMI (app.py) runtime dependencies.
+# NOTE: app.py uses `from pymodbus.client.sync import ModbusTcpClient`,
+# which exists only in pymodbus 2.x (removed in 3.x). Pin to 2.5.x.
+Flask>=2.0,<3.1
+Werkzeug>=2.0,<3.1
+cryptography>=41.0
+pymodbus==2.5.3
