@@ -1,30 +1,31 @@
+import os
 from flask import Flask, render_template_string, render_template, request, redirect, url_for, session
 from werkzeug.security import generate_password_hash, check_password_hash
 from datetime import datetime, timedelta
 from pymodbus.client.sync import ModbusTcpClient
 
 app = Flask(__name__)
-app.secret_key = "scada-project-secret-key"
+app.secret_key = os.environ.get("SCADA_SECRET_KEY", "scada-project-secret-key")
 app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(minutes=5)
 app.config["SESSION_REFRESH_EACH_REQUEST"] = True
 
+# Credentials are read from the environment so they are not hard-coded in
+# source control. The defaults below are development-only placeholders and
+# should be overridden (e.g. export SCADA_ADMIN_PASSWORD=...) before any demo.
 users = {
     "admin": {
-        "password": generate_password_hash("Admin123!"),
+        "password": generate_password_hash(
+            os.environ.get("SCADA_ADMIN_PASSWORD", "Admin123!")
+        ),
         "role": "Administrator"
     },
     "operator": {
-        "password": generate_password_hash("Operator123!"),
+        "password": generate_password_hash(
+            os.environ.get("SCADA_OPERATOR_PASSWORD", "Operator123!")
+        ),
         "role": "Operator"
     }
 }
-intersections = {
-    "Intersection 1": "RED",
-    "Intersection 2": "GREEN",
-    "Intersection 3": "YELLOW"
-}
-
-false_data_injection_active = False
 
 import sqlite3
 
@@ -89,13 +90,18 @@ def record_audit_event(username, role, action, details=""):
 
 initialize_database()
 
-# Read-only connection to the OpenPLC Modbus TCP server.
-PLC_HOST = "127.0.0.1"
-PLC_PORT = 502
+# The HMI connects through the read-only Modbus proxy (modbus_firewall.py),
+# which forwards to the real OpenPLC. Defence in depth: even a compromised
+# HMI host cannot issue Modbus writes to the PLC.
+#   HMI --(MODBUS_HOST:MODBUS_PORT = 127.0.0.1:5020)--> proxy --> OpenPLC:502
+# To bypass the proxy and talk straight to the PLC, set MODBUS_PORT=502 and
+# MODBUS_HOST to the PLC IP.
+MODBUS_HOST = os.environ.get("MODBUS_HOST", "127.0.0.1")
+MODBUS_PORT = int(os.environ.get("MODBUS_PORT", "5020"))
 
 
 def read_plc_data():
-    client = ModbusTcpClient(PLC_HOST, port=PLC_PORT, timeout=2)
+    client = ModbusTcpClient(MODBUS_HOST, port=MODBUS_PORT, timeout=2)
     try:
         if not client.connect():
             raise ConnectionError("Could not connect to OpenPLC")
@@ -997,34 +1003,6 @@ footer {
 
 <div class="container">
 
-{% if session.get("role") == "Administrator" %}
-<form action="/toggle-attack" method="POST">
-    <button type="submit">
-        {% if attack_active %}
-            Stop FDI Demonstration
-        {% else %}
-            Start FDI Demonstration
-        {% endif %}
-    </button>
-</form>
-{% endif %}
-
-{% if attack_active %}
-<div style="background: #ffe0e0; color: #b00020; padding: 15px; border: 1px solid #b00020; border-radius: 5px; margin-bottom: 20px; font-weight: bold;">
-    WARNING: Simulated False Data Injection — HMI display data is being manipulated!
-</div>
-{% endif %}
-
-{% if data_integrity_ok %}
-    <p style="color: green; font-weight: bold;">
-        Data Integrity: VERIFIED
-    </p>
-{% else %}
-    <p style="color: red; font-weight: bold;">
-        Data Integrity: FAILED - Possible Data Manipulation!
-    </p>
-{% endif %}
-
     <div class="top-bar">
         <div>
             System Status: <span class="online">ONLINE</span>
@@ -1307,18 +1285,12 @@ def dashboard():
         "East-West": plc_data["east_west"]
     }
 
-    if false_data_injection_active:
-        display_intersections["North-South"] = "GREEN"
-
-    data_integrity_ok = not false_data_injection_active
     update_time = datetime.now().strftime("%H:%M:%S")
 
     return render_template_string(
         HTML,
         intersections=display_intersections,
         update_time=update_time,
-        data_integrity_ok=data_integrity_ok,
-        attack_active=false_data_injection_active,
         plc_data=plc_data
     )
 
@@ -1328,64 +1300,7 @@ def plc_status():
     if "username" not in session:
         return {"error": "Authentication required"}, 401
     data = read_plc_data()
-    data["fdi_active"] = false_data_injection_active
-    if false_data_injection_active and data.get("connected"):
-        # Demonstration only: alter the value returned to the HMI browser.
-        # The real OpenPLC outputs are never written or changed.
-        data["north_south"] = "GREEN"
     return data
-
-
-@app.route("/toggle-attack", methods=["POST"])
-def toggle_attack():
-    global false_data_injection_active
-
-    if "username" not in session:
-        return redirect(url_for("login"))
-
-    if session.get("role") != "Administrator":
-        return "Access Denied: Administrator privileges required.", 403
-
-    username = session["username"]
-    role = session["role"]
-
-    if not false_data_injection_active:
-        plc_data = read_plc_data()
-        original_value = plc_data.get("north_south", "UNKNOWN")
-        false_data_injection_active = True
-
-        connection = sqlite3.connect(DATABASE)
-        connection.execute(
-            """
-            INSERT INTO incidents (
-                incident_type, affected_component, original_value,
-                manipulated_value, status, detected_at
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                "Simulated False Data Injection",
-                "North-South HMI display",
-                original_value,
-                "GREEN",
-                "ACTIVE",
-                datetime.now().isoformat(timespec="seconds")
-            )
-        )
-        connection.commit()
-        connection.close()
-
-        record_audit_event(
-            username, role, "FDI_DEMO_ACTIVATED",
-            f"HMI-side display simulation: North-South shown as GREEN; PLC value was {original_value}"
-        )
-    else:
-        false_data_injection_active = False
-        record_audit_event(
-            username, role, "FDI_DEMO_DEACTIVATED",
-            "HMI-side False Data Injection demonstration stopped; PLC was not modified"
-        )
-
-    return redirect(url_for("dashboard"))
 
 
 @app.route("/admin")
@@ -1731,7 +1646,7 @@ def test_incidents():
 
 if __name__ == "__main__":
     app.run(
-        debug=True,
+        debug=False,
         ssl_context=(
             "certificates/server-cert.pem",
             "certificates/server-key.pem"

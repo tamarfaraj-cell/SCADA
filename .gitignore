@@ -1,0 +1,8 @@
+.venv/
+venv/
+.idea/
+__pycache__/
+*.pyc
+scada_incidents.db
+certificates/
+templates/app_backup.py
