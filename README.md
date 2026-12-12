@@ -1,6 +1,5 @@
 # SCADA Traffic Light Security Project
 
-A small simulated traffic-light control system used to test ICS/SCADA security.
 A PLC runs the signal logic, a SCADA HMI shows the lights, and a Modbus proxy
 between them blocks unauthorized commands.
 
